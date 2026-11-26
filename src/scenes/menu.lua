@@ -4,12 +4,18 @@ local SceneManager = require("src.core.scene_manager")
 local Utils = require("src.core.utils")
 local Button = require("src.ui.button")
 local Theme = require("src.ui.theme")
+local CardImage = require("src.ui.card_image")
 
 local Menu = {}
 
 local BUTTON_WIDTH = 400
 local BUTTON_HEIGHT = 96
 local BUTTON_GAP = 124
+
+local CARD_SUIT = "denari"
+local CARD_RANK = 1
+local CARD_MAX_WIDTH = 190
+local CARD_MAX_HEIGHT = 320
 
 function Menu:layout()
     local x = Viewport.anchorX(0.5, BUTTON_WIDTH)
@@ -28,6 +34,7 @@ end
 function Menu:enter()
     self.time = 0
     self.buttons = {}
+    self.card = CardImage.forCard(CARD_SUIT, CARD_RANK)
 
     self.buttons[1] = Button.new({
         x = 0,
@@ -66,15 +73,10 @@ end
 function Menu:draw()
     local width, height = Viewport.width, Viewport.height
 
-    -- moving card for testing screen edges
+    -- moving card, for testing screen edges
     local cardX = (self.time * 300) % width
     local cardY = (self.time * 500) % height
-
-    love.graphics.push()
-    love.graphics.translate(cardX, cardY)
-    love.graphics.setColor(1, 0.5, 1)
-    love.graphics.rectangle("fill", -95, -135, 190, 270, 22, 22)
-    love.graphics.pop()
+    self.card:draw(cardX, cardY, CARD_MAX_WIDTH, CARD_MAX_HEIGHT)
 
     -- title and subtitle
     love.graphics.setColor(Theme.colors.text)
