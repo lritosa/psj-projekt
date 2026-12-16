@@ -4,7 +4,7 @@ local Input = require("src.core.input")
 local Theme = require("src.ui.theme")
 
 local Menu = require("src.scenes.menu")
-local Game = require("src.scenes.game")
+local Game = require("src.games.briscola.game_scene")
 
 
 function love.load()
