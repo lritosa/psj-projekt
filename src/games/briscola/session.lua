@@ -1,5 +1,5 @@
 -- session is the layer between the UI and the "backend" that dictates the flow of the
--- game and handles sending plays to bot/opponent (only bot for now)
+-- game and handles sending plays to bot/opponent
 local Deck = require("src.games.briscola.deck")
 local Rules = require("src.games.briscola.rules")
 local RandomBot = require("src.games.briscola.bots.random")
@@ -10,8 +10,21 @@ Session.__index = Session
 local function defaultPlayers()
     return {
         { name = "You", kind = "human", team = 1 },
-        { name = "Bot",  kind = "bot",   team = 2, bot = RandomBot },
+        { name = "Bot", kind = "bot", team = 2, bot = RandomBot },
     }
+end
+
+local function copyCard(card)
+    if not card then return nil end
+    return { suit = card.suit, rank = card.rank }
+end
+
+local function copyCards(cards)
+    local out = {}
+    for i, card in ipairs(cards or {}) do
+        out[i] = copyCard(card)
+    end
+    return out
 end
 
 function Session.new(options)
@@ -56,7 +69,6 @@ function Session:start()
     self.phase = "play"
     self.trickTimer = 0
     self.botTimer = 0
-    self.message = "Your turn"
 
     for _, team in pairs(self.teams) do
         team.won = {}
@@ -75,11 +87,19 @@ function Session:start()
 
     self.trump = Deck.draw(self.deck)
     self.trumpTaken = false
-    self.turn = 1
+
+    local rand = (love and love.math and love.math.random) or math.random
+    self.turn = rand(#self.players)
+    self.message = self.players[self.turn].name .. "'s turn"
 end
 
 function Session:currentPlayer()
     return self.players[self.turn]
+end
+
+function Session:canPlay(seat)
+    local player = self.players[seat]
+    return self.phase == "play" and player ~= nil and self.turn == seat
 end
 
 function Session:isHumanTurn()
@@ -103,6 +123,24 @@ local function drawFromStock(self)
     return nil
 end
 
+function Session:winnerTeam()
+    local team1 = self:teamPoints(1)
+    local team2 = self:teamPoints(2)
+    if team1 > team2 then return 1 end
+    if team2 > team1 then return 2 end
+    return nil
+end
+
+function Session:resultMessage()
+    local winner = self:winnerTeam()
+    if winner == 1 then
+        return "You win!"
+    elseif winner == 2 then
+        return "Bot wins!"
+    end
+    return "Draw!"
+end
+
 local function finishTrick(self)
     local winner = Rules.trickWinner(self.table, self.trump.suit)
     local team = self.teams[winner.team]
@@ -115,7 +153,6 @@ local function finishTrick(self)
     self.table = {}
     self.turn = winner.seat
 
-    -- Draw cards: winner first, then the others in seat order.
     if not self.trumpTaken or #self.deck > 0 then
         for offset = 0, #self.players - 1 do
             local seat = ((self.turn - 1 + offset) % #self.players) + 1
@@ -148,17 +185,6 @@ function Session:isGameOver()
         end
     end
     return true
-end
-
-function Session:resultMessage()
-    local team1 = self:teamPoints(1)
-    local team2 = self:teamPoints(2)
-    if team1 > team2 then
-        return ("You win! %d - %d"):format(team1, team2)
-    elseif team2 > team1 then
-        return ("Bot wins! %d - %d"):format(team2, team1)
-    end
-    return ("Draw! %d - %d"):format(team1, team2)
 end
 
 function Session:playCard(seat, cardIndex)
@@ -225,6 +251,71 @@ function Session:update(dt)
     if cardIndex then
         self:playCard(self.turn, cardIndex)
     end
+end
+
+function Session:view(seat)
+    local view = {
+        phase = self.phase,
+        turn = self.turn,
+        localSeat = seat,
+        deckCount = #self.deck,
+        trump = copyCard(self.trump),
+        trumpTaken = self.trumpTaken,
+        table = {},
+        players = {},
+        teams = {},
+    }
+
+    local current = self.players[self.turn]
+    if self.phase == "finished" then
+        local winner = self:winnerTeam()
+        local myTeam = self.players[seat] and self.players[seat].team
+        if winner == nil then
+            view.message = "Draw!"
+        elseif winner == myTeam then
+            view.message = "You win!"
+        else
+            view.message = "You lose!"
+        end
+    elseif self.phase == "trick" then
+        view.message = "..."
+    elseif current and seat and self.turn == seat then
+        view.message = "Your turn"
+    elseif current then
+        view.message = current.name .. "'s turn"
+    else
+        view.message = self.message
+    end
+
+    for index, play in ipairs(self.table) do
+        view.table[index] = {
+            seat = play.seat,
+            team = play.team,
+            name = play.name,
+            card = copyCard(play.card),
+        }
+    end
+
+    for index, player in ipairs(self.players) do
+        local playerView = {
+            name = player.name,
+            kind = player.kind,
+            team = player.team,
+            handCount = #player.hand,
+        }
+        if index == seat then
+            playerView.hand = copyCards(player.hand)
+        end
+        view.players[index] = playerView
+    end
+
+    for teamId, team in pairs(self.teams) do
+        view.teams[teamId] = {
+            wonCount = #(team.won or {}),
+        }
+    end
+
+    return view
 end
 
 return Session

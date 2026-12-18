@@ -1,11 +1,10 @@
 -- game scene - hand, opponents hand, deck and trump, card piles
--- only the UI, connects to game logic via session
+-- only the UI, renders the controller view
 local Viewport = require("src.core.viewport")
 local SceneManager = require("src.core.scene_manager")
 local Button = require("src.ui.button")
 local Theme = require("src.ui.theme")
 local CardImage = require("src.ui.card_image")
-local Session = require("src.games.briscola.session")
 
 local Game = {}
 
@@ -31,13 +30,40 @@ local function drawPile(x, y, w, h, label, count)
     love.graphics.printf(tostring(count) .. " cards", x - w / 2, y + 6, w, "center")
 end
 
-function Game:enter()
-    self.session = Session.new({
-        botDelay = 0.8,
-        trickDelay = 0.8,
-    })
-    self.session:start()
+local function emptyView()
+    return {
+        phase = "waiting",
+        turn = 0,
+        localSeat = 1,
+        deckCount = 0,
+        trump = nil,
+        trumpTaken = false,
+        table = {},
+        players = {},
+        teams = {},
+        message = "",
+    }
+end
+
+function Game:enter(options)
+    options = options or {}
     self.selected = nil
+
+    local mode = options.mode or "bot"
+    if mode == "host" then
+        local HostController = require("src.games.briscola.lan_host")
+        self.controller = HostController.new({ port = options.port })
+    elseif mode == "client" then
+        local ClientController = require("src.games.briscola.lan_client")
+        self.controller = ClientController.new({
+            address = options.address,
+            port = options.port,
+        })
+    else
+        local LocalController = require("src.games.briscola.controller_local")
+        self.controller = LocalController.new({ botDelay = 0.8, trickDelay = 0.8 })
+    end
+    self.controller:start()
 
     self.back = Button.new({
         x = 0, y = 0, w = 140, h = 56,
@@ -48,6 +74,12 @@ function Game:enter()
         end,
     })
     self:layout()
+end
+
+function Game:leave()
+    if self.controller and self.controller.leave then
+        self.controller:leave()
+    end
 end
 
 function Game:layout()
@@ -78,34 +110,34 @@ function Game:resize()
 end
 
 function Game:update(dt)
-    self.session:update(dt)
+    if self.controller then
+        self.controller:update(dt)
+    end
 end
 
-function Game:handLayout(player, y, faceDown)
-    local cards = player.hand
-    local spacing = math.min(CARD_W + 16, (Viewport.width - 120) / math.max(#cards, 1))
-    local total = spacing * math.max(#cards - 1, 0)
+function Game:handLayout(cards, y)
+    local count = #cards
+    local spacing = math.min(CARD_W + 16, (Viewport.width - 120) / math.max(count, 1))
+    local total = spacing * math.max(count - 1, 0)
     local startX = self.centerX - total / 2
     local layout = {}
 
-    for index, card in ipairs(cards) do
+    for index = 1, count do
         layout[index] = {
             index = index,
-            card = card,
+            card = cards[index],
             x = startX + (index - 1) * spacing,
             y = y,
             w = CARD_W,
             h = CARD_H,
-            faceDown = faceDown,
         }
     end
 
     return layout
 end
 
-function Game:cardAt(x, y)
-    local player = self.session.players[1]
-    local layout = self:handLayout(player, self.playerY, false)
+function Game:cardAt(x, y, hand)
+    local layout = self:handLayout(hand, self.playerY)
     for index = #layout, 1, -1 do
         local item = layout[index]
         if x >= item.x - item.w / 2 and x <= item.x + item.w / 2
@@ -121,18 +153,27 @@ function Game:pointerpressed(x, y, button)
         return
     end
 
-    if button ~= 1 or not self.session:isHumanTurn() then
+    if button ~= 1 or not self.controller then
         return
     end
 
-    local index = self:cardAt(x, y)
+    local view = self.controller:getView()
+    local localSeat = view.localSeat or 1
+    local player = view.players[localSeat]
+    local hand = (player and player.hand) or {}
+
+    if not self.controller:canPlayCard() then
+        return
+    end
+
+    local index = self:cardAt(x, y, hand)
     if not index then
         self.selected = nil
         return
     end
 
     if self.selected == index then
-        local ok = self.session:playCard(1, index)
+        local ok = self.controller:playCard(index)
         if ok then
             self.selected = nil
         end
@@ -157,7 +198,19 @@ end
 
 function Game:draw()
     local width = Viewport.width
-    local session = self.session
+    local view = (self.controller and self.controller:getView()) or emptyView()
+    local localSeat = view.localSeat or 1
+
+    local opponentSeat = nil
+    for seat = 1, #view.players do
+        if seat ~= localSeat then
+            opponentSeat = seat
+            break
+        end
+    end
+
+    local localPlayer = view.players[localSeat] or { name = "You", hand = {}, team = 1 }
+    local opponent = (opponentSeat and view.players[opponentSeat]) or { name = "Opponent", handCount = 0, team = 2 }
 
     -- title?
     love.graphics.setColor(Theme.colors.text)
@@ -166,31 +219,31 @@ function Game:draw()
 
     love.graphics.setColor(Theme.colors.muted)
     love.graphics.setFont(Theme.fonts.body)
-    love.graphics.printf(session.message, 0, 80, width, "center")
+    love.graphics.printf(view.message or "", 0, 80, width, "center")
 
     -- card piles for each team
-    local team1 = session.teams[1] or { won = {} }
-    local team2 = session.teams[2] or { won = {} }
-    drawPile(self.pileLeftX, self.pileY, SMALL_W + 10, SMALL_H, "You", #team1.won)
-    drawPile(self.pileRightX, self.pileY, SMALL_W + 10, SMALL_H, "Bot", #team2.won)
+    local myTeam = view.teams[localPlayer.team] or { wonCount = 0 }
+    local otherTeam = view.teams[opponent.team] or { wonCount = 0 }
+    drawPile(self.pileLeftX, self.pileY, SMALL_W + 10, SMALL_H, localPlayer.name or "You", myTeam.wonCount or 0)
+    drawPile(self.pileRightX, self.pileY, SMALL_W + 10, SMALL_H, opponent.name or "Opponent", otherTeam.wonCount or 0)
 
     -- deck
-    if #session.deck > 0 or not session.trumpTaken then
-        if session.trump and not session.trumpTaken then
-            local trumpImage = CardImage.forCard(session.trump.suit, session.trump.rank)
+    if view.deckCount > 0 or not view.trumpTaken then
+        if view.trump and not view.trumpTaken then
+            local trumpImage = CardImage.forCard(view.trump.suit, view.trump.rank)
             trumpImage:draw(self.trumpX, self.trumpY, CARD_W, CARD_H, math.rad(90))
         end
-        if #session.deck > 0 then
+        if view.deckCount > 0 then
             drawCardBack(self.deckX, self.deckY, CARD_W, CARD_H)
             love.graphics.setColor(Theme.colors.text)
             love.graphics.setFont(Theme.fonts.small)
-            love.graphics.printf(tostring(#session.deck), self.deckX - CARD_W / 2, self.deckY + CARD_H / 2 + 8, CARD_W, "center")
+            love.graphics.printf(tostring(view.deckCount), self.deckX - CARD_W / 2, self.deckY + CARD_H / 2 + 8, CARD_W, "center")
         end
     end
 
     -- player hand
-    local player = session.players[1]
-    local layout = self:handLayout(player, self.playerY, false)
+    local hand = localPlayer.hand or {}
+    local layout = self:handLayout(hand, self.playerY)
     for _, item in ipairs(layout) do
         local lift = (self.selected == item.index) and -24 or 0
         local image = CardImage.forCard(item.card.suit, item.card.rank)
@@ -204,30 +257,33 @@ function Game:draw()
     end
 
     -- opponent hand
-    local opponent = session.players[2]
-    local opponentLayout = self:handLayout(opponent, self.opponentY, true)
+    local opponentCards = {}
+    for i = 1, (opponent.handCount or 0) do
+        opponentCards[i] = { back = true }
+    end
+    local opponentLayout = self:handLayout(opponentCards, self.opponentY)
     for _, item in ipairs(opponentLayout) do
         drawCardBack(item.x, item.y, item.w, item.h)
     end
 
     love.graphics.setColor(Theme.colors.muted)
     love.graphics.setFont(Theme.fonts.small)
-    love.graphics.printf(opponent.name, 0, self.opponentY + CARD_H / 2 + 10, width, "center")
+    love.graphics.printf(opponent.name or "Opponent", 0, self.opponentY + CARD_H / 2 + 10, width, "center")
 
     -- played cards
-    for index, play in ipairs(session.table) do
-        local x = self.centerX + (index - (#session.table + 1) / 2) * (CARD_W + 24)
+    for index, play in ipairs(view.table or {}) do
+        local x = self.centerX + (index - (#view.table + 1) / 2) * (CARD_W + 24)
         local y = self.tableY
         local image = CardImage.forCard(play.card.suit, play.card.rank)
         image:draw(x, y, CARD_W, CARD_H)
         love.graphics.setColor(Theme.colors.muted)
         love.graphics.setFont(Theme.fonts.small)
-        love.graphics.printf(play.name, x - CARD_W / 2, y + CARD_H / 2 + 8, CARD_W, "center")
+        love.graphics.printf(play.name or "", x - CARD_W / 2, y + CARD_H / 2 + 8, CARD_W, "center")
     end
 
     love.graphics.setColor(Theme.colors.muted)
     love.graphics.setFont(Theme.fonts.small)
-    love.graphics.printf(player.name, 0, self.playerY + CARD_H / 2 + 10, width, "center")
+    love.graphics.printf(localPlayer.name or "You", 0, self.playerY + CARD_H / 2 + 10, width, "center")
 
     self.back:draw()
 end

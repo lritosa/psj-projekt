@@ -66,6 +66,10 @@ function love.keypressed(key)
     Input.keypressed(key)
 end
 
+function love.textinput(text)
+    Input.textinput(text)
+end
+
 function love.focus(focused)
     if not focused then
         Input.reset()

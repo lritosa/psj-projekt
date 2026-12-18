@@ -1,4 +1,4 @@
--- LÖVE configuration https://love2d.org/wiki/Config_Files
+-- LÖVE configuration - https://love2d.org/wiki/Config_Files
 function love.conf(t)
     t.identity = "briscola"
     t.version = "11.4"

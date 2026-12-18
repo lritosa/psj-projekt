@@ -1,4 +1,5 @@
 -- deck creation, shuffling and drawing from deck
+
 local Card = require("src.games.briscola.card")
 
 local Deck = {}

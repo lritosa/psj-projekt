@@ -63,4 +63,8 @@ function SceneManager.keypressed(key)
     dispatch("keypressed", key)
 end
 
+function SceneManager.textinput(text)
+    dispatch("textinput", text)
+end
+
 return SceneManager

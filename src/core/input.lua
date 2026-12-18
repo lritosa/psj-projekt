@@ -48,6 +48,10 @@ function Input.keypressed(key)
     SceneManager.keypressed(key)
 end
 
+function Input.textinput(text)
+    SceneManager.textinput(text)
+end
+
 function Input.reset()
     Input.activeTouch = nil
 end
